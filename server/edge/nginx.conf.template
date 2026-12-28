@@ -91,6 +91,7 @@ http {
         }
         # Short links for sharing: /s/<id> is the page chat apps preview, /share/<id>.png its image.
         location ~ "^/(s/[A-Za-z0-9_-]{10}|share/[A-Za-z0-9_-]{10}\.(png|gif))$" {
+            if ($request_method = OPTIONS) { return 418; }
             limit_req zone=images burst=20 nodelay;
             proxy_pass $gateway/api$uri;
         }
