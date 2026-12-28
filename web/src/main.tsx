@@ -1,4 +1,5 @@
-import "@fontsource-variable/shantell-sans/full.css";
+import "@fontsource-variable/big-shoulders";
+import "@fontsource-variable/atkinson-hyperlegible-next";
 import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

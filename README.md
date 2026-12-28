@@ -83,7 +83,33 @@ renews every visit. The sketchbook shows your streak and the last 28 days. The s
 to a phone's home screen. Search covers titles, prompts and names, and forgives typos. Three reports from
 different people take a drawing down everywhere.
 
-## How it works
+## Architecture
+
+![Jodi's system in the Covise designer: gateway, api, RabbitMQ and shaper, with Postgres, Redis, Cassandra, Qdrant, MongoDB and Elasticsearch](docs/images/covise-diagram.webp)
+
+This is `server/system.yaml` open in Covise. Each box is a block and each line is a connection; the
+label on a line is the client Covise wires into the code (`SQL pool 5`, `CQL LOCAL_QUORUM`,
+`drawings publish`). From this one file Covise generates the Docker Compose file, every container's
+config, and each service's `gen/` package: connection pools, settings, health checks, the outbox relay
+and the RabbitMQ consumer. The game itself lives in each service's `app/` folder, which Covise never
+touches.
+
+| Block | Kind | Job |
+| --- | --- | --- |
+| `gateway` | nginx | The only way into the system. Sends `/api/*` to `api` and spreads it across both copies. |
+| `api` | FastAPI, 2 copies | Everything a player does: prompts, drawings, ink, twins, rooms, search, share images. |
+| `db` | Postgres | The truth: players, prompts, drawings, reports, and the outbox. |
+| `cache` | Redis | What changes every second: open drawings' clocks, live counts, rooms, short caches. |
+| `ink` | Cassandra | Every pen point ever drawn. |
+| `mq` | RabbitMQ | The `drawings` queue between `api` and `shaper`. |
+| `shaper` | Python worker | Turns a finished drawing into a vector, a card and a search entry. |
+| `shapes` | Qdrant | One shape vector per drawing, for "who drew it most like me". |
+| `cards` | MongoDB | What the crowd, sketchbooks and search results show. |
+| `search` | Elasticsearch | Typo-tolerant search over titles, prompts and names. |
+
+### The whole path
+
+Covise draws the system. Two more pieces sit outside it: the website, and the door from the internet.
 
 ```mermaid
 flowchart LR
@@ -103,6 +129,20 @@ flowchart LR
   api -.reads.-> qd & mongo & es
 ```
 
+1. **The website** is static files on GitHub Pages: React, Vite and TypeScript in `web/`. It reads one
+   setting at start, the server's address, from `config.json`. `live.sh sync` rewrites that file
+   whenever the address changes, so the site never needs rebuilding for a new server.
+2. **The tunnel** (`cloudflared`) dials out from the server to Cloudflare. No port is open on the
+   machine, and its own address is never shown.
+3. **The edge proxy** (`server/edge/`) is the only container the tunnel can reach. It allows a fixed
+   list of paths, adds CORS for the website's origin only, and limits each visitor by
+   `CF-Connecting-IP`. It is yours, not Covise's: it lives in `docker-compose.override.yml`, which
+   Docker Compose merges over the generated file.
+4. **The gateway** is Covise's nginx block. It strips `/api` and balances across the two `api` copies.
+   Both copies keep nothing in memory between requests, so either can answer anyone.
+
+### The six stores
+
 Each store has one writer. `api` writes the record, the ink and the live state. `shaper` writes the three
 stores that are built from them, and `api` only reads those three.
 
@@ -114,6 +154,17 @@ stores that are built from them, and `api` only reads those three.
 | Qdrant | One 384-number shape vector per drawing, with its pool (the day, or a room's round), player and hidden as payload | Nearest neighbour inside one pool, excluding your own drawings and hidden ones, in one filtered query. |
 | MongoDB | A card per drawing: a simplified SVG path, title, name, counts | The documents the crowd, sketchbooks and search results show, read in one query without touching the ink. |
 | Elasticsearch | Titles, prompts and names | Fuzzy search: `pancak` finds "a perfectly round pancake". |
+
+### While you draw
+
+- `POST /drawings` opens a drawing in Postgres and puts its owner and closing time in Redis. Every
+  later write checks those two first, so nobody can add ink to someone else's drawing, or after the
+  60 seconds are up.
+- The page sends the ink in small batches while you draw: `POST /drawings/{id}/ink`, several a second.
+  Each batch goes straight into Cassandra, keyed by drawing, batch and stroke, so a batch the phone
+  resends overwrites itself instead of doubling the line. Redis counts the points (at most 9,000) and
+  keeps the "drawing right now" set that the home page counts.
+- Nothing else is touched while the pen moves. The slow work waits for the last stroke.
 
 ### From the last stroke to a twin
 
@@ -143,14 +194,38 @@ drawing alone as an invitation.
 After changing the vector, `docker compose exec api python -m app.admin reshape v3` (any new tag) sends
 every drawing through shaper again.
 
-A room has no timers on the server. Its state moves on when something happens: the last player
-finishes, or anyone asks after the round's clock has run out. The round's results are the same twin
-search, inside the round's own pool.
-
 RabbitMQ delivers at least once, so every shaper write is an upsert keyed by the drawing: handling a
 message twice leaves the same state as handling it once. A drawing hidden before its `finished` message
 arrives stays hidden. A rename and a takedown travel through the same outbox, so they reach every
 store.
+
+### Rooms
+
+A room lives only in Redis: a few hashes under `room:<code>` (phase, round, host, players, who has
+drawn) that expire six hours after the last move. Postgres holds only the drawings, the same as on a
+normal day.
+
+- Each phase change (lobby, drawing, reveal, done) is one Lua script that checks the phase
+  and round it expects before writing. If two clicks arrive at once, one script wins and
+  the other changes nothing, so a round can't start twice.
+- There are no timers on the server. A room moves on when something happens: the last player
+  finishes, or anyone asks for the room after the round's clock has run out.
+- A round's drawings get their own pool in Qdrant, so its results are the same twin search, only
+  among the people in the room.
+- The page asks for the room's state every 1.5 seconds. Every answer carries a version number, which
+  goes up on every change.
+
+### Reading
+
+The pages read what `shaper` built, never the ink, except for a replay:
+
+| Page | Reads |
+| --- | --- |
+| Today | Postgres for the prompt, Redis for the day's counts and who is drawing now, MongoDB for the latest 12 cards |
+| Your twin | Qdrant for the nearest drawing, MongoDB for both cards, Cassandra for both replays |
+| Sketchbook | MongoDB, one query by player |
+| Search | Elasticsearch for the ids, then MongoDB for the cards |
+| Share image and GIF | Cassandra for the ink, drawn with Pillow, cached in Redis for two minutes |
 
 ### The code
 

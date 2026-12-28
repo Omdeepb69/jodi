@@ -31,20 +31,18 @@ router = APIRouter()
 FONTS = FilePath(__file__).parent / "fonts"
 CACHE_S = 120
 
-# The site's light theme.
-GROUND = (195, 198, 248)
-PAPER = (241, 242, 255)
-TEXT = (22, 23, 61)
-MUTED = (59, 63, 98)
-YOU = (33, 68, 194)
-FONT = "ShantellSans.ttf"
+GROUND = (238, 242, 247)
+PAPER = (252, 253, 255)
+TEXT = (22, 28, 44)
+MUTED = (88, 96, 116)
+RED = (186, 52, 30)
 # The browser's inks, in the same order (light-mode values).
 INKS = [(42, 68, 179), (224, 73, 44), (43, 47, 58), (31, 138, 90), (224, 163, 33), (217, 72, 143)]
 WIDTHS = [0.6, 1.0, 2.0]
 
 
-def _font(size: int, weight: int, informal: int = 0) -> ImageFont.FreeTypeFont:
-    font = ImageFont.truetype(str(FONTS / FONT), size)
+def _font(name: str, size: int, weight: int) -> ImageFont.FreeTypeFont:
+    font = ImageFont.truetype(str(FONTS / name), size)
     try:
         axes = font.get_variation_axes()
     except OSError:
@@ -54,8 +52,8 @@ def _font(size: int, weight: int, informal: int = 0) -> ImageFont.FreeTypeFont:
         label = axis["name"].decode() if isinstance(axis["name"], bytes) else str(axis["name"])
         if label.lower() == "weight":
             values.append(max(axis["minimum"], min(axis["maximum"], weight)))
-        elif label.lower() == "informality":
-            values.append(informal)
+        elif label.lower().startswith("optical"):
+            values.append(axis["maximum"])  # display sizes
         else:
             values.append(axis["default"])
     font.set_variation_by_axes(values)
@@ -98,6 +96,14 @@ def _paper(strokes: list[ink.Stroke], size: int, upto: float = float("inf"), til
 
 
 
+def _shadow(canvas: Image.Image, box: tuple[int, int, int, int]) -> None:
+    from PIL import ImageFilter
+
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).rectangle(box, fill=(60, 70, 100, 70))
+    canvas.alpha_composite(layer.filter(ImageFilter.GaussianBlur(14)), (0, 0))
+
+
 def _line(tier: str) -> str:
     """What the two players are to each other."""
     return "strangers who drew it the same way." if tier == "twin" else "strangers who drew it much the same way."
@@ -106,31 +112,29 @@ def _line(tier: str) -> str:
 def card_image(mine: dict[str, Any], theirs: dict[str, Any] | None, score: float | None, site: str) -> bytes:
     """1200 x 630, the size every chat app previews."""
     canvas = Image.new("RGBA", (1200, 630), GROUND + (255,))
-    display = _font(132, 800, 15)
-    label = _font(40, 800, 15)
-    body = _font(24, 450)
-    small = _font(21, 500)
-
     pen = ImageDraw.Draw(canvas)
-    prompt = mine["prompt"]
-    while pen.textlength(prompt, font=label) > 1080 and len(prompt) > 4:
-        prompt = prompt[:-2].rstrip() + "…"
-    pen.text((60, 52), prompt, font=label, fill=TEXT)
+    display = _font("BigShoulders.ttf", 150, 800)
+    label = _font("BigShoulders.ttf", 46, 800)
+    body = _font("AtkinsonHyperlegibleNext.ttf", 26, 500)
+    small = _font("AtkinsonHyperlegibleNext.ttf", 22, 500)
+
+    pen.text((60, 52), mine["prompt"].upper(), font=label, fill=TEXT)
     if theirs is not None and score is not None:
         alike, tier = likeness(score)
-        pen.text((56, 128), f"{alike}%", font=display, fill=YOU)
-        pen.text((56, 268), "alike", font=display, fill=TEXT)
+        pen.text((60, 120), f"{alike}%", font=display, fill=RED)
+        pen.text((60, 270), "ALIKE", font=display, fill=TEXT)
         names = f"{mine['handle']} and {theirs['handle']},"
         if pen.textlength(names, font=body) > 450:
             lines = [f"{mine['handle']} and", f"{theirs['handle']},", _line(tier)]
         else:
             lines = [names, _line(tier)]
+        for i, line in enumerate(lines):
+            pen.text((60, 450 + i * 34 - (len(lines) - 2) * 17), line, font=body, fill=MUTED)
     else:
-        pen.text((56, 128), "draw it", font=display, fill=TEXT)
-        pen.text((56, 268), "too", font=display, fill=YOU)
-        lines = [f"by {mine['handle']}. Nobody has drawn it", "the same way yet. Could you?"]
-    for i, line in enumerate(lines):
-        pen.text((60, 446 + i * 32 - (len(lines) - 2) * 16), line, font=body, fill=MUTED)
+        pen.text((60, 150), "DRAW IT", font=display, fill=TEXT)
+        pen.text((60, 300), "TOO", font=display, fill=RED)
+        pen.text((60, 470), f"by {mine['handle']}. Nobody has drawn it", font=body, fill=MUTED)
+        pen.text((60, 504), "the same way yet. Could you?", font=body, fill=MUTED)
     pen.text((60, 560), f"Sixty seconds, one prompt a day. {site}", font=small, fill=MUTED)
 
     papers = [(mine, -1.2)] + ([(theirs, 1.4)] if theirs else [])
@@ -139,6 +143,7 @@ def card_image(mine: dict[str, Any], theirs: dict[str, Any] | None, score: float
     for drawing, tilt in papers:
         paper = _paper(drawing["strokes"], size, tilt=tilt)
         y = (630 - paper.height) // 2
+        _shadow(canvas, (x + 10, y + 18, x + paper.width - 10, y + paper.height + 6))
         canvas.alpha_composite(paper.convert("RGBA"), (x, y))
         x += size + 30
     out = io.BytesIO()

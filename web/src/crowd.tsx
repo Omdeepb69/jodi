@@ -13,7 +13,8 @@ const PLANES = [
 
 function hash(text: string): number {
   let h = 2166136261;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  for (let i = 0; i < text.length; i++)
+    h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return h >>> 0;
 }
 
@@ -26,10 +27,24 @@ function plane(h: number): number {
   return 4;
 }
 
-export function Preview({ path, className, style }: { path: string; className?: string; style?: CSSProperties }) {
+export function Preview({
+  path,
+  className,
+  style,
+}: {
+  path: string;
+  className?: string;
+  style?: CSSProperties;
+}) {
   return (
-    <svg className={className} style={style} viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-      <path d={path} pathLength={1} />
+    <svg
+      className={className}
+      style={style}
+      viewBox="0 0 100 100"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={path} />
     </svg>
   );
 }
@@ -38,18 +53,37 @@ export function Preview({ path, className, style }: { path: string; className?: 
  * A day's drawings as a field seen through a macro lens. `focus` names the sharp plane:
  * 2 is the middle, a large number throws everything out of focus.
  */
-export function CrowdField({ cards, focus = 2, className = "" }: { cards: Card[]; focus?: number; className?: string }) {
+export function CrowdField({
+  cards,
+  focus = 2,
+  className = "",
+}: {
+  cards: Pick<Card, "id" | "preview">[];
+  focus?: number;
+  className?: string;
+}) {
   const field = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const element = field.current;
-    if (!element || prefersReducedMotion() || !matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+    if (
+      !element ||
+      prefersReducedMotion() ||
+      !matchMedia("(hover: hover) and (pointer: fine)").matches
+    )
+      return;
     let frame = 0;
     const move = (event: PointerEvent) => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        element.style.setProperty("--px", ((event.clientX / innerWidth) * 2 - 1).toFixed(3));
-        element.style.setProperty("--py", ((event.clientY / innerHeight) * 2 - 1).toFixed(3));
+        element.style.setProperty(
+          "--px",
+          ((event.clientX / innerWidth) * 2 - 1).toFixed(3),
+        );
+        element.style.setProperty(
+          "--py",
+          ((event.clientY / innerHeight) * 2 - 1).toFixed(3),
+        );
       });
     };
     addEventListener("pointermove", move, { passive: true });
@@ -59,7 +93,8 @@ export function CrowdField({ cards, focus = 2, className = "" }: { cards: Card[]
     };
   }, []);
 
-  const byPlane: { card: Card; h: number }[][] = PLANES.map(() => []);
+  const byPlane: { card: Pick<Card, "id" | "preview">; h: number }[][] =
+    PLANES.map(() => []);
   for (const card of cards) {
     const h = hash(card.id);
     byPlane[plane(h)]?.push({ card, h });
@@ -69,7 +104,11 @@ export function CrowdField({ cards, focus = 2, className = "" }: { cards: Card[]
     <div ref={field} className={`crowd ${className}`} aria-hidden="true">
       {PLANES.map((p, i) => {
         const blur = Math.abs(i - focus) * 3.4 + (i === 0 ? 2.5 : 0);
-        const style = { "--blur": `${blur.toFixed(1)}px`, "--drift": p.drift, opacity: p.opacity } as CSSProperties;
+        const style = {
+          "--blur": `${blur.toFixed(1)}px`,
+          "--drift": p.drift,
+          opacity: p.opacity,
+        } as CSSProperties;
         return (
           <div key={i} className="crowd-plane" style={style}>
             {byPlane[i]?.map(({ card, h }) => (
