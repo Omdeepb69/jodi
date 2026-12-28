@@ -1,0 +1,11 @@
+node_modules/
+web/dist/
+server/.env
+server/.env.*
+!server/.env.example
+server/setup.log
+__pycache__/
+.venv/
+*.pyc
+.ruff_cache/
+server/backups/

@@ -1,0 +1,16 @@
+{
+  "name": "Jodi: draw it, then meet your twin",
+  "short_name": "Jodi",
+  "description": "One drawing prompt a day, sixty seconds to draw it, then the stranger who drew it the same way. Or play rounds with friends.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#c3c6f8",
+  "theme_color": "#c3c6f8",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

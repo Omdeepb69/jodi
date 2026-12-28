@@ -1,0 +1,40 @@
+version: 1
+name: jodi
+description: One drawing prompt a day, 60 seconds to draw it, then meet the stranger whose drawing is closest to yours.
+nodes:
+  # The only door in. The edge proxy in docker-compose.override.yml sits in front of it and adds CORS.
+  # Its own per-address limit is off: every request reaches it from the edge proxy, which limits by visitor.
+  gateway: { type: nginx, config: { hostPort: 8095, rateLimitEnabled: false, clientMaxBodyMb: 1 } }
+  # Players, prompts, drawings, twins and reports. Anonymous players get a long-lived token.
+  api: { type: fastapi-service, config: { replicas: 2, auth: jwt-secret, tokenMinutes: 43200 } }
+  # The source of truth: players, prompts, drawings and reports, plus api's outbox.
+  db: { type: postgres }
+  # Every pen point, appended while people draw and read back in order for replays.
+  ink: { type: cassandra, config: { heapMb: 384, memoryMb: 1024 } }
+  # One shape vector per drawing; the nearest one from the same day is your twin.
+  shapes: { type: qdrant, config: { memoryMb: 384 } }
+  # Ready-to-show cards (preview path, caption, counts), read by the crowd, sketchbooks and search.
+  cards: { type: mongodb, config: { memoryMb: 512 } }
+  # Captions and prompts, searchable with typos.
+  search: { type: elasticsearch, config: { heapMb: 384, memoryMb: 768 } }
+  # Who is drawing right now, today's counters, rate limits and short-lived caches.
+  cache: { type: redis }
+  mq: { type: rabbitmq, config: { managementHostPort: 15674 } }
+  # Turns finished drawings into vectors, cards and search entries.
+  shaper: { type: worker, config: { replicas: 1, memoryMb: 384 } }
+edges:
+  - { from: gateway, to: api, config: { path: /api, stripPrefix: true } }
+  - { from: api, to: db }
+  - { from: api, to: cache }
+  - { from: api, to: ink, config: { consistency: LOCAL_QUORUM } }
+  - { from: api, to: shapes }
+  - { from: api, to: cards }
+  - { from: api, to: search }
+  # outbox: "this drawing is finished" is written in the same transaction as the drawing itself.
+  - { from: api, to: mq, config: { queue: drawings, delivery: outbox } }
+  - { from: shaper, to: mq, config: { mode: consume, queue: drawings, prefetch: 4, maxRetries: 5 } }
+  - { from: shaper, to: ink }
+  - { from: shaper, to: shapes }
+  - { from: shaper, to: cards }
+  - { from: shaper, to: search }
+layout: {}

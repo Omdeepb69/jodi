@@ -1,0 +1,45 @@
+# Yours, not Covise's: docker compose merges this over docker-compose.yml.
+services:
+  edge:
+    image: nginx:1.29-alpine
+    # nginx's start script fills in SITE_ORIGIN, and only that: nginx's own $variables stay as they are.
+    environment:
+      SITE_ORIGIN: ${SITE_ORIGIN:?is missing. Run ./setup.sh first}
+      NGINX_ENVSUBST_FILTER: ^SITE_ORIGIN$$
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+    volumes: ["./edge/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro"]
+    ports: ["127.0.0.1:${EDGE_PORT:-8096}:8080"]
+    depends_on: { gateway: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"], interval: 5s, timeout: 3s, retries: 10 }
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 48m } } }
+
+  # The public door, one of two kinds; live.sh starts the one .env names in TUNNEL.
+  # named: one fixed address on your own domain (TUNNEL_TOKEN from the Cloudflare dashboard).
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [named]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment: { TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}" }
+    depends_on: { edge: { condition: service_healthy } }
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 128m } } }
+  # quick: no account needed, but the trycloudflare.com address changes on every start.
+  quick-tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [quick]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://edge:8080"]
+    depends_on: { edge: { condition: service_healthy } }
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 128m } } }
+
+  api:
+    environment:
+      # Where share links send people (the website), and this server's own public address.
+      SITE_URL: ${SITE_URL:-http://localhost:5173/}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+
+  gateway:
+    ports: !override ["127.0.0.1:${GATEWAY_PORT:-8095}:80"]
+  mq:
+    ports: !override ["127.0.0.1:${MQ_UI_PORT:-15674}:15672"]

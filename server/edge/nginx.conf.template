@@ -1,0 +1,95 @@
+# The only thing the tunnel reaches. It answers a short list of paths, adds CORS for the website
+# (SITE_ORIGIN in .env), limits each visitor by their real address, and passes the rest on.
+worker_processes 1;
+events { worker_connections 2048; }
+http {
+    server_tokens off;
+    access_log /dev/stdout;
+    client_max_body_size 64k;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+
+    map $http_origin $cors_origin {
+        default "";
+        "${SITE_ORIGIN}" $http_origin;
+        ~^http://localhost:5173$ $http_origin;
+    }
+
+    # Cloudflare puts the visitor's address in CF-Connecting-IP, replacing any copy the visitor
+    # sent. Only the tunnel reaches this port, so here the header can be trusted.
+    map $http_cf_connecting_ip $visitor {
+        "" $remote_addr;
+        default $http_cf_connecting_ip;
+    }
+
+    # Per visitor. A school shares one address, so the drawing limits leave room for a class.
+    limit_req_zone $visitor zone=signup:2m rate=6r/m;
+    limit_req_zone $visitor zone=start:2m rate=20r/m;
+    limit_req_zone $visitor zone=ink:5m rate=15r/s;
+    limit_req_zone $visitor zone=read:5m rate=30r/s;
+    # Share images are drawn on demand (then cached), so they get the tightest read limit.
+    limit_req_zone $visitor zone=images:2m rate=4r/s;
+    # And for the whole server, so one small machine survives a crowd.
+    limit_req_zone $server_name zone=everyone:1m rate=400r/s;
+    limit_req_status 429;
+
+    add_header Access-Control-Allow-Origin $cors_origin always;
+    add_header Vary Origin always;
+    add_header X-Content-Type-Options nosniff always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $visitor;
+    proxy_read_timeout 30s;
+
+    server {
+        listen 8080;
+        server_name edge;
+        set $gateway http://gateway:80;
+        limit_req zone=everyone burst=800 nodelay;
+
+        error_page 418 = @preflight;
+        location @preflight {
+            internal;
+            add_header Access-Control-Allow-Origin $cors_origin always;
+            add_header Access-Control-Allow-Methods "GET, POST, PATCH, DELETE" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type" always;
+            add_header Access-Control-Max-Age 7200 always;
+            add_header Vary Origin always;
+            return 204;
+        }
+
+        location = /api/players {
+            if ($request_method = OPTIONS) { return 418; }
+            limit_req zone=signup burst=4 nodelay;
+            proxy_pass $gateway;
+        }
+        location = /api/drawings {
+            if ($request_method = OPTIONS) { return 418; }
+            limit_req zone=start burst=10 nodelay;
+            proxy_pass $gateway;
+        }
+        location ~ "^/api/drawings/[A-Za-z0-9_-]{10}/ink$" {
+            if ($request_method = OPTIONS) { return 418; }
+            limit_req zone=ink burst=60 nodelay;
+            proxy_pass $gateway;
+        }
+        location ~ "^/api/(today|crowd|search|players/me|players/[A-Za-z0-9_-]{12}/sketchbook|drawings/[A-Za-z0-9_-]{10}(/twin|/finish|/report)?)$" {
+            if ($request_method = OPTIONS) { return 418; }
+            limit_req zone=read burst=120 nodelay;
+            proxy_pass $gateway;
+        }
+        location ~ "^/api/rooms(/[A-Z]{5}(/(join|leave|next|draw|rounds/[0-9]{1,2}))?)?$" {
+            if ($request_method = OPTIONS) { return 418; }
+            limit_req zone=read burst=60 nodelay;
+            proxy_pass $gateway;
+        }
+        # Short links for sharing: /s/<id> is the page chat apps preview, /share/<id>.png its image.
+        location ~ "^/(s/[A-Za-z0-9_-]{10}|share/[A-Za-z0-9_-]{10}\.(png|gif))$" {
+            limit_req zone=images burst=20 nodelay;
+            proxy_pass $gateway/api$uri;
+        }
+        location = /health { default_type text/plain; return 200 "ok\n"; }
+        location / { return 404; }
+    }
+}
