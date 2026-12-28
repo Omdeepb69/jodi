@@ -87,6 +87,7 @@ else
       echo "MQ_UI_PORT=${MQ_UI_PORT:-15674}"
       echo "# quick: a free trycloudflare.com address that changes on every start."
       echo "# named: your own fixed address. Set TUNNEL_TOKEN and PUBLIC_URL too (README.md)."
+      echo "# ngrok: a free fixed *.ngrok-free.dev address. Set NGROK_AUTHTOKEN and PUBLIC_URL too."
       echo "TUNNEL=quick"
     } > server/.env
   )

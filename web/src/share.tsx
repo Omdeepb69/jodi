@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { shareLinks } from "./api";
+import { SERVER_HEADERS, shareLinks } from "./api";
 import { errorText } from "./ui";
 
 type Links = { page: string; image: string; replay: string };
 
 async function fileFrom(url: string, name: string): Promise<File> {
-  const response = await fetch(url);
+  const response = await fetch(url, { headers: SERVER_HEADERS });
   if (!response.ok) throw new Error(`The server answered ${response.status}.`);
   const blob = await response.blob();
   return new File([blob], name, { type: blob.type });
@@ -37,6 +37,7 @@ export function ShareSheet({
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [imageReady, setImageReady] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
 
   useEffect(() => {
     const d = dialog.current;
@@ -49,6 +50,25 @@ export function ShareSheet({
     }
     if (!open && d.open) d.close();
   }, [open, drawing]);
+
+  useEffect(() => {
+    if (!links) return;
+    let url: string | null = null;
+    let gone = false;
+    fileFrom(links.image, "jodi-twins.png").then(
+      (file) => {
+        if (gone) return;
+        url = URL.createObjectURL(file);
+        setPreview(url);
+      },
+      (e: unknown) => !gone && setStatus(errorText(e)),
+    );
+    return () => {
+      gone = true;
+      if (url) URL.revokeObjectURL(url);
+      setPreview(null);
+    };
+  }, [links]);
 
   async function run(name: string, task: () => Promise<void>) {
     setBusy(name);
@@ -68,9 +88,9 @@ export function ShareSheet({
     <dialog ref={dialog} className="dialog share-sheet" onClose={onClose} aria-labelledby="share-title">
       <h2 id="share-title">Share these two</h2>
       <div className="share-preview">
-        {links ? (
+        {preview ? (
           <img
-            src={links.image}
+            src={preview}
             width={1200}
             height={630}
             alt="The image people will see: both drawings and how alike they are"

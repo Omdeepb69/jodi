@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Builds the website and pushes it: source to main, the built site to gh-pages.
+# Publishes the website: pushes main, and GitHub Actions builds it and serves it on GitHub Pages.
 #
-#   ./publish.sh                 the site keeps talking to the server it talked to before
+#   ./publish.sh                 the site keeps talking to the server named in site.json
 #   ./publish.sh --api https://… the first time, or to move it to another server
 #
-# The server's address comes from --api, else from this computer's tunnel if the server runs here,
-# else from the published site's own config.json. A server set up by provision.sh keeps that file
-# current by itself (live.sh sync), so a new quick-tunnel address never needs a publish.
+# A server set up by provision.sh keeps site.json current by itself (live.sh sync), so a new
+# quick-tunnel address never needs a publish.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -21,32 +20,22 @@ esac
 [[ -z $(git status --porcelain) ]] || fail "Commit your changes first."
 git remote get-url origin >/dev/null 2>&1 || fail "This repo has no GitHub remote yet. See \"Publish the website\" in README.md."
 
-if [[ -z $api && -f server/.env ]]; then api=$(server/live.sh address 2>/dev/null || true); fi
-if [[ -z $api ]] && git fetch -q origin gh-pages 2>/dev/null; then
-  api=$(git show origin/gh-pages:config.json 2>/dev/null | sed -nE 's/.*"api": *"([^"]+)".*/\1/p')
+if [[ -n $api ]]; then
+  api=${api%/}
+  [[ $api =~ ^https://[^/]+$ ]] || fail "The address must start with https:// and have no path, like https://jodi.example.com"
+  current=$(sed -nE 's/.*"api": *"([^"]+)".*/\1/p' site.json 2>/dev/null || true)
+  if [[ $current != "$api" ]]; then
+    printf '{ "api": "%s" }\n' "$api" > site.json
+    git add site.json
+    git commit -q -m "Point the website at $api"
+  fi
 fi
-api=${api%/}
-[[ $api =~ ^https://[^/]+$ ]] || fail "I don't know the server's public address. Run: ./publish.sh --api https://your-tunnel-address"
+[[ -f site.json ]] || fail "I don't know the server's public address. Run: ./publish.sh --api https://your-tunnel-address"
 
-cd web
-[[ -d node_modules ]] || npm ci
-npm run build
-touch dist/.nojekyll
-printf '{ "api": "%s" }\n' "$api" > dist/config.json
-# Link previews need whole addresses, so the site's own address goes into the built page.
-site=$(git remote get-url origin | sed -nE 's#.*github\.com[:/]([^/]+)/([^/]+)$#\1/\2#p' | sed -E 's#\.git$##')
-if [[ -n $site ]]; then
-  owner=$(tr '[:upper:]' '[:lower:]' <<<"${site%%/*}")
-  sed -i -E "s#content=\"\./(og\.png)?\"#content=\"https://$owner.github.io/${site#*/}/\1\"#g" dist/index.html
-fi
-cd ..
 git push -u origin HEAD:main
-index=$(mktemp -u)
-tree=$(cd web/dist && export GIT_INDEX_FILE=$index GIT_DIR=../../.git GIT_WORK_TREE=. && git add -Af . && git write-tree)
-rm -f "$index"
-commit=$(git commit-tree "$tree" -m "Publish $(git rev-parse --short HEAD)")
-git push -f origin "$commit:refs/heads/gh-pages"
-echo "The site talks to $api."
+echo "The site talks to $(sed -nE 's/.*"api": *"([^"]+)".*/\1/p' site.json)."
 git remote get-url origin | sed -nE 's#.*github\.com[:/]([^/]+)/([^/]+)$#\1 \2#p' | while read -r owner repo; do
-  echo "Published. In a minute or two: https://$(tr '[:upper:]' '[:lower:]' <<<"$owner").github.io/${repo%.git}/"
+  repo=${repo%.git}
+  echo "GitHub Actions builds it now: https://github.com/$owner/$repo/actions"
+  echo "In a few minutes: https://$(tr '[:upper:]' '[:lower:]' <<<"$owner").github.io/$repo/"
 done

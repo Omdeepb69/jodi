@@ -7,11 +7,11 @@ cd "$(dirname "$(readlink -f "$0")")"
 setting() { sed -n "s/^$1=//p" .env | tail -1; }
 PORT=$(setting EDGE_PORT); PORT=${PORT:-8096}
 TUNNEL=$(setting TUNNEL); TUNNEL=${TUNNEL:-quick}
-all() { docker compose --profile quick --profile named "$@"; }
+all() { docker compose --profile quick --profile named --profile ngrok "$@"; }
 
 address() {
   if [[ -n ${JODI_ADDRESS:-} ]]; then echo "$JODI_ADDRESS"; return; fi
-  if [[ $TUNNEL == named ]]; then setting PUBLIC_URL; return; fi
+  if [[ $TUNNEL == named || $TUNNEL == ngrok ]]; then setting PUBLIC_URL; return; fi
   docker compose --profile quick logs quick-tunnel 2>/dev/null | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -1
 }
 
@@ -24,6 +24,7 @@ case "${1:-}" in
       exit 0
     fi
     [[ $TUNNEL == named && -z $(setting TUNNEL_TOKEN) ]] && { echo "TUNNEL=named needs TUNNEL_TOKEN and PUBLIC_URL in .env. See README.md."; exit 1; }
+    [[ $TUNNEL == ngrok && ( -z $(setting NGROK_AUTHTOKEN) || -z $(setting PUBLIC_URL) ) ]] && { echo "TUNNEL=ngrok needs NGROK_AUTHTOKEN and PUBLIC_URL in .env. See README.md."; exit 1; }
     echo "Starting the services and the $TUNNEL tunnel..."
     docker compose --profile "$TUNNEL" --progress quiet up -d --wait --remove-orphans
     for _ in $(seq 60); do [[ -n $(address) ]] && break; sleep 0.5; done
@@ -34,22 +35,23 @@ case "${1:-}" in
       echo "Run ./live.sh sync to point the website at it. (On a server set up by provision.sh, that runs every 5 minutes.)"
     fi ;;
   sync)
-    # Points the published website at this server: rewrites config.json on gh-pages, and nothing else.
+    # Points the published website at this server: rewrites site.json on main, and nothing else.
+    # The Pages workflow then rebuilds the site with the new address.
     url=$(address)
     [[ $url =~ ^https:// ]] || { echo "No public address yet. Start the tunnel first: ./live.sh start"; exit 1; }
     cd ..
-    git fetch -q origin gh-pages 2>/dev/null || { echo "No gh-pages branch yet. Publish the site once: ./publish.sh --api $url"; exit 1; }
-    current=$(git show origin/gh-pages:config.json 2>/dev/null | sed -nE 's/.*"api": *"([^"]+)".*/\1/p')
+    git fetch -q origin main
+    current=$(git show origin/main:site.json 2>/dev/null | sed -nE 's/.*"api": *"([^"]+)".*/\1/p')
     if [[ $current == "$url" ]]; then echo "The website already points to $url."; exit 0; fi
     blob=$(printf '{ "api": "%s" }\n' "$url" | git hash-object -w --stdin)
     index=$(mktemp -u)
-    GIT_INDEX_FILE=$index git read-tree origin/gh-pages
-    GIT_INDEX_FILE=$index git update-index --add --cacheinfo "100644,$blob,config.json"
+    GIT_INDEX_FILE=$index git read-tree origin/main
+    GIT_INDEX_FILE=$index git update-index --add --cacheinfo "100644,$blob,site.json"
     tree=$(GIT_INDEX_FILE=$index git write-tree)
     rm -f "$index"
-    commit=$(git -c user.name="Jodi server" -c user.email="server@jodi.invalid" commit-tree "$tree" -p origin/gh-pages -m "Point the website at $url")
-    git push -q origin "$commit:refs/heads/gh-pages"
-    echo "The website now points to $url. GitHub Pages serves it within a few minutes." ;;
+    commit=$(git -c user.name="Jodi server" -c user.email="server@jodi.invalid" commit-tree "$tree" -p origin/main -m "Point the website at $url")
+    git push -q origin "$commit:refs/heads/main"
+    echo "The website now points to $url. GitHub Pages serves it in a few minutes, once the Pages workflow has run." ;;
   backup)
     # Postgres and the ink are the truth. Cards, search and shapes are rebuilt from them (see restore).
     folder="backups/$(date -u +%Y-%m-%d-%H%M)"

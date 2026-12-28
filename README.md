@@ -129,14 +129,14 @@ flowchart LR
   api -.reads.-> qd & mongo & es
 ```
 
-1. **The website** is static files on GitHub Pages: React, Vite and TypeScript in `web/`. It reads one
-   setting at start, the server's address, from `config.json`. `live.sh sync` rewrites that file
-   whenever the address changes, so the site never needs rebuilding for a new server.
-2. **The tunnel** (`cloudflared`) dials out from the server to Cloudflare. No port is open on the
-   machine, and its own address is never shown.
+1. **The website** is static files on GitHub Pages: React, Vite and TypeScript in `web/`. A GitHub
+   Actions workflow (`.github/workflows/pages.yml`) builds it on every push to `main` and writes the
+   server's address from `site.json` into the site's `config.json`, which the page reads at start.
+2. **The tunnel** (ngrok or Cloudflare's `cloudflared`) dials out from the server. No port is open on
+   the machine, and its own address is never shown.
 3. **The edge proxy** (`server/edge/`) is the only container the tunnel can reach. It allows a fixed
    list of paths, adds CORS for the website's origin only, and limits each visitor by
-   `CF-Connecting-IP`. It is yours, not Covise's: it lives in `docker-compose.override.yml`, which
+   the address the tunnel reports. It is yours, not Covise's: it lives in `docker-compose.override.yml`, which
    Docker Compose merges over the generated file.
 4. **The gateway** is Covise's nginx block. It strips `/api` and balances across the two `api` copies.
    Both copies keep nothing in memory between requests, so either can answer anyone.
@@ -296,13 +296,14 @@ The first time, give it the server's public address (`setup.sh` prints it):
 ./publish.sh --api https://<your tunnel address>
 ```
 
-It builds `web/` and pushes the result to the `gh-pages` branch. In your fork's settings, under **Pages**,
-choose **Deploy from a branch**, then `gh-pages` and `/ (root)`. The site appears at
-`https://<you>.github.io/jodi/`.
+It writes the address into `site.json`, commits it, and pushes `main`. Once, in your fork's settings,
+under **Pages**, set **Source** to **GitHub Actions**. From then on the `Pages` workflow builds `web/`
+and serves it on every push to `main` that changes the site or `site.json`. You can follow it in the
+repo's **Actions** tab. The site appears at `https://<you>.github.io/jodi/`.
 
 After that, plain `./publish.sh` keeps whatever server the site already talks to. The server keeps the
-site pointed at itself: `server/live.sh sync` rewrites `config.json` on `gh-pages`, and nothing else,
-whenever the tunnel's address changes.
+site pointed at itself: `server/live.sh sync` commits a new `site.json` to `main`, and nothing else,
+whenever the tunnel's address changes. With a fixed address (ngrok or a named tunnel) that never happens.
 
 ## Hosting it for real people, for free
 
@@ -338,15 +339,32 @@ automatic security updates, and caps Docker's logs. It also installs three syste
 | `jodi-sync.timer` | Every 5 minutes, points the website at the tunnel's current address |
 | `jodi-backup.timer` | Every night at 03:30 UTC, backs up the drawings, keeping 14 |
 
-It makes a deploy key so the server can update `gh-pages`, and prints the page where you add it, with
+It makes a deploy key so the server can update `site.json`, and prints the page where you add it, with
 **Allow write access** ticked. A deploy key reaches this one repository and nothing else on your account.
 Then log out and back in, run `./setup.sh`, and `sudo systemctl start jodi jodi-sync.timer jodi-backup.timer`.
 No port needs to be open except SSH: the tunnel dials out.
 
-### The door: Cloudflare Tunnel
+### The door: a tunnel
 
 The tunnel connects outward from your machine, so you open no ports and the machine's address stays
-private. Cloudflare's free plan has no bandwidth charge, and Jodi's traffic is small JSON and images.
+private. Jodi's traffic is small JSON and images. There are three kinds; `TUNNEL` in `server/.env`
+picks one.
+
+- **ngrok** (`TUNNEL=ngrok`): a free ngrok account comes with one fixed `*.ngrok-free.dev` address, so
+  links never change and no domain is needed. Find it in the ngrok dashboard under **Domains**, then
+  add to `server/.env`:
+
+  ```sh
+  TUNNEL=ngrok
+  NGROK_AUTHTOKEN=<your authtoken, from the dashboard or ~/.config/ngrok/ngrok.yml>
+  PUBLIC_URL=https://<your-domain>.ngrok-free.dev
+  ```
+
+  Then run `server/live.sh start` and `./publish.sh --api <that address>`. The free plan shows a
+  warning page to browsers that visit an ngrok address directly. The website sends the header that
+  skips it, so players never see it. A person who opens a shared link sees the warning once before it
+  forwards them to the site; chat apps' link previews are not affected. The free plan also caps
+  traffic each month, enough for a launch with friends.
 
 - **Quick tunnel** (the default, `TUNNEL=quick` in `server/.env`): free, no account and no domain. Its
   `trycloudflare.com` address changes whenever the tunnel restarts. `jodi-sync.timer` republishes the
@@ -388,7 +406,8 @@ shaper again, which rebuilds the cards, search and shapes.
 - Only the edge proxy is reachable from the tunnel. It answers a fixed list of paths and returns 404
   for everything else, including the API's docs.
 - CORS allows only your website's origin.
-- Per-visitor limits use Cloudflare's `CF-Connecting-IP`:
+- Per-visitor limits use the visitor's real address: Cloudflare's `CF-Connecting-IP`, or the last
+  `X-Forwarded-For` entry, the one ngrok adds:
   - new players: 6 a minute
   - starting a drawing: 20 a minute
   - ink: 15 batches a second

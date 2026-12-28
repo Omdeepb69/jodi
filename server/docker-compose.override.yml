@@ -14,7 +14,7 @@ services:
     restart: unless-stopped
     deploy: { resources: { limits: { memory: 48m } } }
 
-  # The public door, one of two kinds; live.sh starts the one .env names in TUNNEL.
+  # The public door, one of three kinds; live.sh starts the one .env names in TUNNEL.
   # named: one fixed address on your own domain (TUNNEL_TOKEN from the Cloudflare dashboard).
   tunnel:
     image: cloudflare/cloudflared:2026.12.2
@@ -29,6 +29,17 @@ services:
     image: cloudflare/cloudflared:2026.12.2
     profiles: [quick]
     command: ["tunnel", "--no-autoupdate", "--url", "http://edge:8080"]
+    depends_on: { edge: { condition: service_healthy } }
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 128m } } }
+
+  # ngrok: one fixed address (a free account gets one *.ngrok-free.dev domain) with no domain of
+  # your own. Set NGROK_AUTHTOKEN, and PUBLIC_URL to that domain.
+  ngrok-tunnel:
+    image: ngrok/ngrok:3.39.1-alpine
+    profiles: [ngrok]
+    command: ["http", "edge:8080", "--url", "${PUBLIC_URL:-}", "--log", "stdout"]
+    environment: { NGROK_AUTHTOKEN: "${NGROK_AUTHTOKEN:-}" }
     depends_on: { edge: { condition: service_healthy } }
     restart: unless-stopped
     deploy: { resources: { limits: { memory: 128m } } }

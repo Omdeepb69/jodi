@@ -102,6 +102,9 @@ export class Offline extends Error {
 
 let base: Promise<string> | null = null;
 
+/** Sent with every request to the server. On ngrok's free plan, it skips the warning page browsers get. */
+export const SERVER_HEADERS: Readonly<Record<string, string>> = { "ngrok-skip-browser-warning": "1" };
+
 /** The server's own address, without /api: share links and images live there. */
 let root: Promise<string> | null = null;
 
@@ -136,7 +139,7 @@ function messageOf(status: number, detail: unknown): string {
 }
 
 async function request<T>(method: string, path: string, options: { body?: unknown; auth?: boolean } = {}): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...SERVER_HEADERS };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   const token = options.auth ? getToken() : null;
   if (token) headers.Authorization = `Bearer ${token}`;

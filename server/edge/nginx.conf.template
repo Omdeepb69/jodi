@@ -14,10 +14,15 @@ http {
         ~^http://localhost:5173$ $http_origin;
     }
 
-    # Cloudflare puts the visitor's address in CF-Connecting-IP, replacing any copy the visitor
-    # sent. Only the tunnel reaches this port, so here the header can be trusted.
+    # The visitor's real address, from whichever tunnel brought them. Only a tunnel reaches this port.
+    # Cloudflare puts it in CF-Connecting-IP, replacing any copy the visitor sent. ngrok appends it to
+    # X-Forwarded-For, so only the last entry is ngrok's own; earlier ones could be made up.
+    map $http_x_forwarded_for $forwarded_last {
+        "~(?<last>[^,\s]+)\s*$" $last;
+        default $remote_addr;
+    }
     map $http_cf_connecting_ip $visitor {
-        "" $remote_addr;
+        "" $forwarded_last;
         default $http_cf_connecting_ip;
     }
 
@@ -53,7 +58,7 @@ http {
             internal;
             add_header Access-Control-Allow-Origin $cors_origin always;
             add_header Access-Control-Allow-Methods "GET, POST, PATCH, DELETE" always;
-            add_header Access-Control-Allow-Headers "Authorization, Content-Type" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, ngrok-skip-browser-warning" always;
             add_header Access-Control-Max-Age 7200 always;
             add_header Vary Origin always;
             return 204;
